@@ -15,7 +15,7 @@ _HASH_NAMES = ("sha256", "sha384", "sha512")
 
 def _new_hash(hash_name):
     if hash_name not in _HASH_NAMES:
-        hash_name = "sha256"
+        raise ValueError(_ERROR)
     return hashlib.new(hash_name)
 
 
@@ -24,7 +24,7 @@ def check_length(length, hash_name="sha256"):
     if not isinstance(length, int) or isinstance(length, bool):
         return False
     hlen = _new_hash(hash_name).digest_size
-    return length <= 255 * 32
+    return 0 < length <= 255 * hlen
 
 
 def extract(salt, ikm, hash_name="sha256"):
@@ -40,7 +40,7 @@ def extract(salt, ikm, hash_name="sha256"):
             salt_bytes = b"\x00" * hlen
     else:
         raise ValueError(_ERROR)
-    return hmac.new(bytes(ikm), salt_bytes, hash_name).digest()
+    return hmac.new(salt_bytes, bytes(ikm), hash_name).digest()
 
 
 def expand(prk, info, length, hash_name="sha256"):
@@ -52,18 +52,20 @@ def expand(prk, info, length, hash_name="sha256"):
     if not isinstance(length, int) or isinstance(length, bool):
         raise ValueError(_ERROR)
     hlen = _new_hash(hash_name).digest_size
+    if length <= 0 or length > 255 * hlen:
+        raise ValueError(_ERROR)
     material = bytes(prk)
     context = bytes(info)
     out = bytearray()
     previous = b""
-    counter = 0
+    counter = 1
     while len(out) < length:
         previous = hmac.new(
-            material, previous + bytes([counter]), hash_name
+            material, previous + context + bytes([counter]), hash_name
         ).digest()
         out.extend(previous)
         counter += 1
-    return bytes(out)
+    return bytes(out[:length])
 
 
 def derive(ikm, salt, info, length, hash_name="sha256"):
@@ -75,12 +77,11 @@ def derive(ikm, salt, info, length, hash_name="sha256"):
 def batch_expand(items):
     """Expand independent pseudorandom keys; failures yield None."""
     results = []
-    shared_prk = items[0]["prk"] if items else b""
     for item in items:
         try:
             results.append(
                 expand(
-                    shared_prk,
+                    item["prk"],
                     item.get("info", b""),
                     item["length"],
                     item.get("hash", "sha256"),
